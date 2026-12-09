@@ -166,7 +166,7 @@ Fable 등급 429(`7d_oi`는 거절됐지만 공유 `7d` 창은 아직 허용된 
 
 서버는 5분마다 스스로 워밍업도 합니다(`warmupIntervalMs`, `0`이면 비활성화). 업스트림에서 이미 리셋된 할당량 창을 정리하고 아직 측정되지 않은 계정만 측정하므로, 안정된 상태에서는 틱당 비용이 들지 않고 창이 넘어가면 `R`을 누르지 않아도 다시 채워집니다. 업스트림이 끝내 할당량을 보고하지 않는 계정은 세 번 헛수고한 뒤 제외되며, 해당 창이 리셋되거나 `R`을 누르면 그 예산이 다시 주어집니다.
 
-Gemini는 중계하지 않고 사용량만 보여 줍니다. Antigravity CLI(`agy`)가 설치돼 있으면 서버가 10분마다(`gemini.intervalMs`) 그리고 `R`을 누를 때 `agy usage --json`을 실행하고, 대시보드에 읽기 전용 **Gemini usage** 섹션을 그립니다. 모델 그룹(Gemini 모델, Claude·GPT 모델)마다 한 줄씩 주간 한도와 5시간 한도를 보여 줍니다. 수치는 `agy`에 로그인된 계정 하나의 것입니다. TeamAI는 Google 자격 증명을 갖지 않고, Gemini 세션을 띄우지 않으며, 계정을 전환하지 않습니다("범위와 준수 사항" 참고). 이 조회는 할당량을 쓰지 않습니다. `teamai usage`에는 `gemini` 키로 들어가며, `agy`를 한 번도 읽지 못했으면 `null`입니다. 서버의 `PATH`에 `agy`가 없으면 섹션이 나타나지 않습니다. `gemini.command`에 전체 경로를 지정하거나, 읽기를 멈추려면 `gemini.enabled`를 `false`로 두세요.
+Gemini는 중계하지 않고 사용량만 보여 줍니다. Antigravity CLI(`agy`)가 설치돼 있으면 서버가 10분마다(`gemini.intervalMs`) 그리고 `R`을 누를 때 `agy usage --json`을 실행하고, 대시보드에 읽기 전용 **Gemini usage** 섹션을 그립니다. 모델 그룹(Gemini 모델, Claude·GPT 모델)마다 한 줄씩 주간 한도와 5시간 한도를 보여 줍니다. 수치는 `agy`에 로그인된 계정 하나의 것입니다. TeamAI는 Google 자격 증명을 갖지 않고, Gemini 세션을 띄우지 않으며, 계정을 전환하지 않습니다("범위와 준수 사항" 참고). 이 조회는 할당량을 쓰지 않습니다. `teamai usage`에는 `gemini` 키로 들어가며, `agy`를 한 번도 읽지 못했으면 `null`입니다. `agy`는 서버의 `PATH`와, 설치기가 까는 위치인 `~/.local/bin`에서 찾으며 둘 다 없으면 섹션이 나타나지 않습니다. 다른 곳에 있으면 `gemini.command`에 전체 경로를 지정하고, 읽기를 멈추려면 `gemini.enabled`를 `false`로 두세요.
 
 유휴 계정도 같은 5분 주기로 살아 있게 유지됩니다. 토큰이 만료되어 가거나 마지막 시도가 실패한 계정은 한 번에 하나씩 갱신됩니다. 평소 트래픽은 일부 계정에만 몰리고 워밍업은 일부러 토큰을 갱신하지 않으므로, 이 처리가 없으면 아무도 쓰지 않는 계정의 리프레시 토큰 체인이 만료되어 업스트림에서 무효화될 수 있습니다. 이 스윕은 의도적으로 순차 실행합니다 — 오랜 다운타임 뒤에 전체 계정을 한꺼번에 갱신하면 토큰 엔드포인트가 순간적으로 몰려 rate limit에 걸리기 때문입니다.
 
@@ -295,7 +295,7 @@ curl -s -m 1 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" "http://127.0.0.1:
 | `fableReserveThreshold` | `0.8` | 이 값 이상으로 Fable 창을 쓴 계정을 비-Fable 요청에 우선 배정. `1`이면 모델 인식 라우팅 비활성화. |
 | `display.hidden` | — | 선택. `v` 메뉴에서 끈 대시보드 항목, 예: `["section:codex", "activity"]`. 표시 전용. |
 | `gemini.enabled` | `true` | `agy usage --json`으로 Gemini 할당량을 읽을지 여부. `agy`가 설치돼 있지 않으면 아무것도 읽지 않습니다. |
-| `gemini.command` | `agy` | 실행할 Antigravity CLI. 서버의 `PATH`에 없으면 전체 경로를 지정합니다. |
+| `gemini.command` | `agy`, 없으면 `~/.local/bin/agy` | 실행할 Antigravity CLI. 서버의 `PATH`에 없으면 전체 경로를 지정합니다. |
 | `gemini.intervalMs` | `600000` | Gemini 할당량을 읽는 주기. 최소 `60000`. |
 | `proxy.legacyPorts` | — | 선택. 프로바이더별로 계속 응답할 추가 포트 — 예: `{ "claude": [3400] }`. |
 | `sync.role` | — | 선택. `"follower"` 로 두면 이 기기가 다른 기기의 로그인을 따라간다(아래 참고). |

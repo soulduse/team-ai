@@ -166,7 +166,7 @@ Fable 档的 429（`7d_oi` 被拒，而共享的 `7d` 窗口仍为允许）只�
 
 服务端自身也会每五分钟做一次预热（`warmupIntervalMs`，设为 0 可禁用）：它会清理上游已经重置的配额窗口，并只测量那些尚未测量的账号，因此在一个稳定的账号集群上每个周期几乎不产生任何开销，而窗口一旦轮转就会自动补满，无需任何人去按 `R`。如果某个账号的上游始终不上报配额，在三次徒劳的尝试之后它会被剔除；而每当该窗口重置或你按下 `R`，这份尝试预算就会重新发放。
 
-Gemini 只显示用量，不做中继。安装了 Antigravity CLI（`agy`）时，服务端每十分钟（`gemini.intervalMs`）以及按下 `R` 时运行一次 `agy usage --json`，并在仪表盘上画出只读的 **Gemini usage** 分区：每个模型组（Gemini 模型；Claude 和 GPT 模型）一行，显示其每周限额和 5 小时限额。这些数字属于 `agy` 当前登录的那一个账号。TeamAI 不持有任何 Google 凭据，不启动 Gemini 会话，也不切换账号（见“适用范围与合规”），读取本身不消耗配额。`teamai usage` 中以 `gemini` 键给出，在尚未读到 `agy` 之前为 `null`。服务端的 `PATH` 里没有 `agy` 时该分区不显示；可把 `gemini.command` 设为完整路径，或把 `gemini.enabled` 设为 `false` 以停止读取。
+Gemini 只显示用量，不做中继。安装了 Antigravity CLI（`agy`）时，服务端每十分钟（`gemini.intervalMs`）以及按下 `R` 时运行一次 `agy usage --json`，并在仪表盘上画出只读的 **Gemini usage** 分区：每个模型组（Gemini 模型；Claude 和 GPT 模型）一行，显示其每周限额和 5 小时限额。这些数字属于 `agy` 当前登录的那一个账号。TeamAI 不持有任何 Google 凭据，不启动 Gemini 会话，也不切换账号（见“适用范围与合规”），读取本身不消耗配额。`teamai usage` 中以 `gemini` 键给出，在尚未读到 `agy` 之前为 `null`。`agy` 会在服务端的 `PATH` 和安装器放置它的 `~/.local/bin` 中查找，两处都没有时该分区不显示；装在别处时可把 `gemini.command` 设为完整路径，或把 `gemini.enabled` 设为 `false` 以停止读取。
 
 空闲账号也会在这同一个五分钟周期里被保活：凡是令牌即将过期、或上一次尝试出错的账号，都会被逐个刷新。日常流量往往只集中在少数几个账号上，而预热又刻意从不刷新令牌，所以若没有这一步，一个无人使用的账号就可能让它的 refresh-token 链条失效，进而被上游吊销。这次扫描是刻意串行的——在长时间停机之后一次性刷新整批账号，会把令牌接口打成一波限流。
 
@@ -295,7 +295,7 @@ curl -s -m 1 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" "http://127.0.0.1:
 | `fableReserveThreshold` | `0.8` | 当账号的 Fable 窗口用量达到或超过该值时，优先把非 Fable 请求分给它。设为 1 关闭模型感知路由。 |
 | `display.hidden` | — | 可选。在 `v` 菜单中关闭的仪表盘项目，例如 `["section:codex", "activity"]`。仅影响显示。 |
 | `gemini.enabled` | `true` | 是否用 `agy usage --json` 读取 Gemini 配额。未安装 `agy` 时不读取任何内容。 |
-| `gemini.command` | `agy` | 要运行的 Antigravity CLI；服务端的 `PATH` 中没有它时填写完整路径。 |
+| `gemini.command` | `agy`，其次 `~/.local/bin/agy` | 要运行的 Antigravity CLI；服务端的 `PATH` 中没有它时填写完整路径。 |
 | `gemini.intervalMs` | `600000` | 读取 Gemini 配额的间隔，最小 `60000`。 |
 | `proxy.legacyPorts` | — | 可选。按提供方继续应答的额外端口 — 例如 { "claude": [3400] }。 |
 | `sync.role` | — | 可选。设为 `"follower"` 时，本机跟随另一台机器的登录（见下文）。 |

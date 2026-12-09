@@ -6,6 +6,7 @@
 // whichever single account agy is signed in to and spends none of it.
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { GeminiConfig, GeminiGroup, GeminiUsage, QuotaWindow } from './types.js';
 
 export const DEFAULT_GEMINI_INTERVAL_MS = 10 * 60_000;
@@ -78,9 +79,25 @@ const runAgy: AgyRunner = (command, args) => new Promise((resolve, reject) => {
 // One reading. Never throws: a failure keeps the last figures and says why,
 // the way a failed usage read does for the relayed accounts. `missing` is set
 // when agy is not installed, so the caller can stop asking.
+// agy's installer puts it in ~/.local/bin, which a server started by launchd
+// or another supervisor usually lacks on its PATH. With no command configured,
+// that location is tried when a bare `agy` is not found.
+export function agyCandidates(config: GeminiConfig | undefined, home = homedir()): string[] {
+  return config?.command ? [config.command] : ['agy', join(home, '.local', 'bin', 'agy')];
+}
+
+async function runFirstFound(candidates: string[], run: AgyRunner): Promise<string> {
+  for (const [index, command] of candidates.entries()) {
+    try { return await run(command, ['usage', '--json']); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || index === candidates.length - 1) throw error;
+    }
+  }
+  throw new Error('agy usage: no command');
+}
+
 export async function readGeminiUsage(previous: GeminiUsage | null | undefined, config: GeminiConfig | undefined, run: AgyRunner = runAgy, now = Date.now()): Promise<GeminiUsage & { missing?: boolean }> {
   try {
-    const groups = parseAgyUsage(await run(config?.command || 'agy', ['usage', '--json']));
+    const groups = parseAgyUsage(await runFirstFound(agyCandidates(config), run));
     return { groups, measuredAt: now, error: null };
   } catch (error) {
     const err = error as NodeJS.ErrnoException & { killed?: boolean };

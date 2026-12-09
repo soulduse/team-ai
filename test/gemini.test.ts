@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildFrame } from '../src/frame.js';
-import { currentWindow, geminiHasNews, geminiIntervalMs, geminiNewlyFailed, MIN_GEMINI_INTERVAL_MS, DEFAULT_GEMINI_INTERVAL_MS, parseAgyUsage, readGeminiUsage } from '../src/gemini.js';
+import { agyCandidates, currentWindow, geminiHasNews, geminiIntervalMs, geminiNewlyFailed, MIN_GEMINI_INTERVAL_MS, DEFAULT_GEMINI_INTERVAL_MS, parseAgyUsage, readGeminiUsage } from '../src/gemini.js';
 import { defaultConfig } from '../src/storage.js';
 import type { PersistedState } from '../src/types.js';
 import { buildUsageReport, formatUsageTable } from '../src/usage.js';
@@ -107,4 +107,19 @@ test('only a new failure is news', () => {
   assert.equal(geminiNewlyFailed(failed, failed), false);
   assert.equal(geminiNewlyFailed(ok, failed), false);
   assert.equal(geminiHasNews(ok), false); assert.equal(geminiHasNews(failed), true); assert.equal(geminiHasNews(undefined), false);
+});
+
+test('with no command configured, agy is also looked for in ~/.local/bin', async () => {
+  assert.deepEqual(agyCandidates(undefined, '/home/u'), ['agy', '/home/u/.local/bin/agy']);
+  assert.deepEqual(agyCandidates({ command: '/opt/agy' }, '/home/u'), ['/opt/agy']);
+  const tried: string[] = [];
+  const reading = await readGeminiUsage(null, undefined, async (command) => {
+    tried.push(command);
+    if (command === 'agy') throw Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' });
+    return AGY_OUTPUT;
+  }, NOW);
+  assert.equal(reading.error, null); assert.equal(tried.length, 2); assert.match(tried[1]!, /\.local\/bin\/agy$/);
+  // A configured command is the only one tried.
+  const configured = await readGeminiUsage(null, { command: '/opt/agy' }, async () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); }, NOW);
+  assert.equal(configured.missing, true);
 });
