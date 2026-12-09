@@ -8,6 +8,7 @@ import { providers } from './providers.js';
 import { defaultConfig, loadConfig, loadCredentials, loadState, paths, providerPort, readCredentialsText, saveCredentialsIfUnchanged, saveState } from './storage.js';
 import { PROVIDER_IDS, type OAuthCredential, type PersistedState, type ProviderId, type RefreshSweep, type TeamAIConfig } from './types.js';
 import { buildUsageReport, requestUrl, serveUsage } from './usage.js';
+import { geminiEnabled, geminiIntervalMs, geminiNewlyFailed, readGeminiUsage } from './gemini.js';
 import { DEFAULT_FAILOVER_AFTER_MS, DEFAULT_SYNC_INTERVAL_MS, followedProviders, safeCause, sshPuller, sshPusher, type OAuthRecords } from './sync.js';
 
 // How long a stopping server waits for in-flight responses before cutting them.
@@ -59,6 +60,8 @@ export async function runServer(): Promise<void> {
   const failoverAfterMs = config.sync?.failoverAfterMs ?? DEFAULT_FAILOVER_AFTER_MS;
   if (leader) for (const pool of pools) if (followed.includes(pool.provider.id)) pool.followLeader(leader, failoverAfterMs);
   for (const pool of pools) pool.readCredentialsFrom(loadCredentials);
+  // Gemini is read, not relayed (gemini.ts); its last reading rides along in state.json.
+  let gemini = geminiEnabled(config.gemini) ? state.gemini : undefined;
   let saveTimer: NodeJS.Timeout | null = null; let saving = Promise.resolve(); const events = [...(state.events || [])].slice(-200); const notices = [...(state.notices || [])].slice(-NOTICE_LIMIT);
   // Every save first adopts any credential the TUI wrote since (a re-login),
   // then writes memory back — so a fresh token is picked up within a save
@@ -74,7 +77,7 @@ export async function runServer(): Promise<void> {
     const generation = ++saveGeneration; const current = (): boolean => generation === saveGeneration;
     const snapshot = await readCredentialsText(); const updated = (snapshot ? JSON.parse(snapshot) : {}) as Record<string, OAuthCredential>;
     const adopted = pools.reduce((n, p) => n + p.adoptCredentials(updated), 0); if (adopted) record(`Adopted ${adopted} re-logged credential(s)`, true);
-    const next: PersistedState = { version: 1, accounts: {}, events, notices }; pools.forEach((p) => p.exportState(next)); for (const p of pools) for (const a of p.accounts) updated[a.credentialId] = a.credential;
+    const next: PersistedState = { version: 1, accounts: {}, events, notices, ...(gemini ? { gemini } : {}) }; pools.forEach((p) => p.exportState(next)); for (const p of pools) for (const a of p.accounts) updated[a.credentialId] = a.credential;
     const [, written] = await Promise.all([saveState(next, async () => current()), saveCredentialsIfUnchanged(updated, snapshot, current)]);
     if (!written && current()) persist('Credentials changed on disk during a save; saving again', true);
     return written;
@@ -196,6 +199,27 @@ export async function runServer(): Promise<void> {
   // fleet still adopts a re-login (see persistNow) within five minutes.
   const refreshLapsed = async (): Promise<void> => report(await Promise.all(pools.map((pool) => pool.refreshLapsed())));
   setImmediate(() => void refreshLapsed()); const lapsedTimer = setInterval(() => void refreshLapsed(), 5 * 60_000); lapsedTimer.unref();
+  // Gemini quota through `agy usage --json`: a local command that spends no
+  // quota. Stops asking once agy turns out not to be installed.
+  // One read at a time: a call while one runs joins it, so a slow agy, the
+  // timer and `R` never stack processes or land an older result last. The
+  // timer stops while agy is missing; `R` still tries, and a read that works
+  // again (agy installed since) restarts it.
+  let geminiTimer: NodeJS.Timeout | null = null; let geminiRead: Promise<void> | null = null;
+  const startGeminiTimer = (): void => { if (geminiTimer) return; geminiTimer = setInterval(() => void refreshGemini(), geminiIntervalMs(config.gemini)); geminiTimer.unref(); };
+  const refreshGemini = (): Promise<void> => {
+    if (!geminiEnabled(config.gemini)) return Promise.resolve();
+    geminiRead ??= (async () => {
+      const reading = await readGeminiUsage(gemini, config.gemini);
+      if (reading.missing) { if (geminiTimer) clearInterval(geminiTimer); geminiTimer = null; if (gemini) { gemini = undefined; persist(); } return; }
+      const usage = { groups: reading.groups, measuredAt: reading.measuredAt, error: reading.error };
+      const failedNow = geminiNewlyFailed(usage, gemini);
+      gemini = usage; startGeminiTimer();
+      persist(failedNow ? `Gemini usage read failed: ${usage.error}` : undefined);
+    })().finally(() => { geminiRead = null; });
+    return geminiRead;
+  };
+  if (geminiEnabled(config.gemini)) { setImmediate(() => void refreshGemini()); startGeminiTimer(); }
   // Follower: pull the leader's tokens on a short cycle so a token the leader
   // refreshed (or a re-login done there) is adopted well before ours lapses.
   // Losing the leader for half an hour is a notice; so is getting it back.
@@ -246,7 +270,7 @@ export async function runServer(): Promise<void> {
     if (!url) { res.writeHead(400).end('{}'); return; }
     if (req.method === 'GET' && url.pathname === '/usage') {
       await serveUsage(url, res, async (level) => {
-        const snapshot: PersistedState = { version: 1, accounts: {} }; pools.forEach((p) => p.exportState(snapshot));
+        const snapshot: PersistedState = { version: 1, accounts: {}, ...(gemini ? { gemini } : {}) }; pools.forEach((p) => p.exportState(snapshot));
         // Labels, enabled flags and the switch threshold can change under a
         // running server (the TUI edits config.json), so read them fresh.
         return buildUsageReport(await loadConfig(), snapshot, { source: 'live', level, live: pools.flatMap((p) => p.liveStatus()) });
@@ -265,7 +289,8 @@ export async function runServer(): Promise<void> {
     // six hours, so a bill paid a minute ago kept showing past_due after R.
     // This is also what fills a just-added account's plan.
     const [results, profiles] = await Promise.all([
-      Promise.all(pools.filter((p) => p.accounts.length).map((p) => p.probeAll())),
+      // agy is read alongside but not waited for: a slow one must not hold R's reply.
+      Promise.all(pools.filter((p) => p.accounts.length).map((p) => p.probeAll())).finally(() => void refreshGemini()),
       Promise.all(pools.map((p) => p.refreshProfiles().catch(() => 0))).then((counts) => counts.reduce((a, b) => a + b, 0)),
     ]);
     const total = results.reduce((acc, r) => ({ targets: acc.targets + r.targets, measured: acc.measured + r.measured }), { targets: 0, measured: 0 });

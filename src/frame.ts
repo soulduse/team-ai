@@ -2,8 +2,9 @@
 // screen would show. The interactive loop in tui.ts and the file capture in
 // capture.ts both draw through here, so a capture is exactly what a person at
 // the terminal would have seen — same ordering, same gauges, same colors.
-import { PROVIDER_IDS, subscriptionHealthy, type AccountRuntimeState, type DisplayItem, type PersistedState, type ProviderId, type RefreshErrorKind, type StoredAccount, type ResetCredits, type SubscriptionProfile, type TeamAIConfig } from './types.js';
+import { PROVIDER_IDS, subscriptionHealthy, type AccountRuntimeState, type DisplayItem, type GeminiUsage, type PersistedState, type ProviderId, type RefreshErrorKind, type StoredAccount, type ResetCredits, type SubscriptionProfile, type TeamAIConfig } from './types.js';
 import { providerPort } from './storage.js';
+import { currentWindow, geminiHasNews } from './gemini.js';
 
 // Everything the `v` menu can show or hide, in menu order. The menu, the
 // stored keys and the frame all read this one list.
@@ -11,6 +12,7 @@ export const DISPLAY_ITEMS: readonly { key: DisplayItem; label: string; group: s
   { key: 'section:claude', label: 'Claude accounts', group: 'Section' },
   { key: 'section:codex', label: 'Codex accounts', group: 'Section' },
   { key: 'section:grok', label: 'Grok accounts', group: 'Section' },
+  { key: 'section:gemini', label: 'Gemini usage (agy)', group: 'Section' },
   { key: 'gauge:7d', label: 'Claude 7d overall', group: 'Gauge' },
   { key: 'gauge:fable', label: 'Claude 7d Fable', group: 'Gauge' },
   { key: 'gauge:resets', label: 'Claude reset tickets', group: 'Gauge' },
@@ -233,6 +235,27 @@ export function displayOrder(accounts: StoredAccount[], state: PersistedState, b
   return ordered;
 }
 
+// Gemini is read, not relayed: one row per model group of the single account
+// agy is signed in to, with its windows in agy's order (weekly, then 5h).
+// No cursor ever lands here — there is no account to enable, pin or delete.
+// Nothing at all while agy has never been read (not installed, or switched off).
+function geminiSection(gemini: GeminiUsage | undefined, width: number, barWidth: number, showAge: boolean): string[] {
+  if (!geminiHasNews(gemini)) return [];
+  const title = ' Gemini usage (agy, read only) ';
+  const lines = [color(36, `┌─${title}${'─'.repeat(Math.max(0, width - title.length - 3))}┐`)];
+  const keys = [...new Set(gemini.groups.flatMap((group) => Object.keys(group.windows)))];
+  const minutesOf = (key: string): number | null | undefined => gemini.groups.map((group) => group.windows[key]?.minutes).find(Boolean);
+  lines.push(color(90, fit(`  ${fit('model group', 24)}${keys.map((key) => ` ${fit(`${windowLabel(minutesOf(key), key)} limit`, barWidth)}`).join('')}`, width)));
+  const measured = showAge ? ` ${age(gemini.measuredAt, gemini.error)}` : '';
+  if (!gemini.groups.length) lines.push(`  ${fit(color(90, 'no quota data yet'), 24)}${measured}`);
+  for (const group of gemini.groups) {
+    const gauges = keys.map((key) => { const window = group.windows[key] && currentWindow(group.windows[key]); return ` ${window ? bar(window.usage, window.resetsAt, barWidth) : ' '.repeat(barWidth)}`; }).join('');
+    lines.push(`  ${fit(group.name, 24)}${gauges}${measured}`);
+  }
+  lines.push(color(36, `└${'─'.repeat(Math.max(0, width - 2))}┘`));
+  return lines;
+}
+
 export type FrameMode = 'normal' | 'order' | 'delete' | 'add' | 'view';
 
 export interface FrameView {
@@ -333,6 +356,7 @@ export function buildFrame(config: TeamAIConfig, state: PersistedState, view: Fr
     }
     lines.push(color(36, `└${'─'.repeat(Math.max(0, width - 2))}┘`));
   }
+  if (on('section:gemini')) lines.push(...geminiSection(state.gemini, width, barWidth, on('col:age')));
   if (mode === 'view') {
     // The menu takes the activity pane's place while it is open.
     // On a short terminal the account rows give way first, keeping at least a

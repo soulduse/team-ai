@@ -7,8 +7,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AccountPool } from './account-pool.js';
 import { refreshErrorKind, resetTickets, resetTicketsStale } from './frame.js';
+import { currentWindow } from './gemini.js';
 import { isRedactLevel, maskLabel, redactor, type RedactLevel } from './redact.js';
-import { PROVIDER_IDS, type LiveAccountStatus, type PersistedState, type ProviderId, type RefreshErrorKind, type TeamAIConfig } from './types.js';
+import { PROVIDER_IDS, type LiveAccountStatus, type QuotaWindow, type PersistedState, type ProviderId, type RefreshErrorKind, type TeamAIConfig } from './types.js';
 
 export interface UsageWindowReport { usage: number | null; resetsAt: string | null; resetsInMs: number | null; minutes?: number | null }
 
@@ -43,15 +44,28 @@ export interface UsageProviderReport {
   accounts: UsageAccountReport[];
 }
 
+// Gemini is not relayed: one account, read through `agy usage --json`
+// (gemini.ts). null when agy has never been read here.
+export interface UsageGeminiReport {
+  measuredAt: string | null;
+  measureError: string | null;
+  groups: Array<{ name: string; windows: Record<string, UsageWindowReport> }>;
+}
+
 export interface UsageReport {
   source: 'live' | 'state';
   generatedAt: string;
   providers: Record<ProviderId, UsageProviderReport>;
+  gemini: UsageGeminiReport | null;
 }
 
 export interface UsageReportOptions { source: 'live' | 'state'; level?: RedactLevel; live?: LiveAccountStatus[]; now?: number }
 
 const iso = (ms: number | null | undefined): string | null => (ms == null || !Number.isFinite(ms) ? null : new Date(ms).toISOString());
+// One window as reported: usage, reset as ISO and as time left, its span if known.
+function windowReport(window: QuotaWindow, now: number): UsageWindowReport {
+  return { usage: window.usage, resetsAt: iso(window.resetsAt), resetsInMs: window.resetsAt == null ? null : window.resetsAt - now, ...(window.minutes !== undefined ? { minutes: window.minutes } : {}) };
+}
 
 export function buildUsageReport(config: TeamAIConfig, state: PersistedState, options: UsageReportOptions): UsageReport {
   const now = options.now ?? Date.now(); const level = options.level ?? 'partial';
@@ -66,7 +80,7 @@ export function buildUsageReport(config: TeamAIConfig, state: PersistedState, op
       // A window whose reset has passed no longer limits anything; the server
       // sweeps it on its next tick, so do not report it as current here.
       if (window.resetsAt != null && window.resetsAt <= now) continue;
-      windows[name] = { usage: window.usage, resetsAt: iso(window.resetsAt), resetsInMs: window.resetsAt == null ? null : window.resetsAt - now, ...(window.minutes !== undefined ? { minutes: window.minutes } : {}) };
+      windows[name] = windowReport(window, now);
       if (account.enabled && window.resetsAt != null) nextReset[account.provider] = Math.min(nextReset[account.provider] ?? Infinity, window.resetsAt);
     }
     // Past the account's reset the server treats its usage and cooldown as
@@ -89,10 +103,15 @@ export function buildUsageReport(config: TeamAIConfig, state: PersistedState, op
     group.summary.accounts++; if (account.enabled) group.summary.enabled++; if (available) group.summary.available++;
   });
   for (const id of PROVIDER_IDS) providers[id].summary.nextResetAt = iso(nextReset[id]);
-  return { source: options.source, generatedAt: new Date(now).toISOString(), providers };
+  const gemini = state.gemini ? {
+    measuredAt: iso(state.gemini.measuredAt), measureError: state.gemini.error,
+    groups: state.gemini.groups.map((group) => ({ name: group.name, windows: Object.fromEntries(Object.entries(group.windows).map(([name, window]) => [name, windowReport(currentWindow(window, now), now)])) })),
+  } : null;
+  return { source: options.source, generatedAt: new Date(now).toISOString(), providers, gemini };
 }
 
 const percent = (usage: number | null | undefined): string => (usage == null ? '—' : `${Math.round(usage * 100)}%`);
+const windowsText = (windows: Record<string, UsageWindowReport>): string => Object.entries(windows).map(([name, w]) => `${name} ${percent(w.usage)}${w.resetsInMs != null ? ` (${AccountPool.formatDuration(w.resetsInMs)})` : ''}`).join('  ');
 
 // One row per account: every window the account reports, and how long until
 // the soonest of them rolls over.
@@ -103,10 +122,18 @@ export function formatUsageTable(report: UsageReport): string {
     const group = report.providers[id]; if (!group?.accounts.length) continue;
     lines.push('', `${id}: ${group.summary.available}/${group.summary.enabled} available${group.summary.nextResetAt ? `, next reset ${AccountPool.formatDuration(Date.parse(group.summary.nextResetAt) - Date.parse(report.generatedAt))}` : ''}`);
     for (const account of group.accounts) {
-      const windows = Object.entries(account.windows).map(([name, w]) => `${name} ${percent(w.usage)}${w.resetsInMs != null ? ` (${AccountPool.formatDuration(w.resetsInMs)})` : ''}`).join('  ');
+      const windows = windowsText(account.windows);
       const flags = [!account.enabled ? 'off' : '', account.cooldownUntil ? `cooldown${account.cooldownReason ? `:${account.cooldownReason}` : ''}` : '', account.error ? (account.errorKind === 'unreachable' ? 'retrying' : account.errorKind === 'blocked' ? 'blocked' : 'error') : '', account.measureError ? `read failed:${account.measureError}` : '', account.inflight ? `${account.inflight} in flight` : ''].filter(Boolean).join(', ');
       const tickets = resetTickets(account.resetTickets);
       lines.push(`  ${account.available ? '●' : '○'} ${account.label}  ${windows || 'unmeasured'}${tickets ? `  resets ${tickets}${account.resetTickets?.stale ? ' (stale)' : ''}` : ''}${flags ? `  [${flags}]` : ''}`);
+    }
+  }
+  // An older server's report has no gemini key.
+  const gemini = report.gemini;
+  if (gemini) {
+    lines.push('', `gemini (agy, read only): ${gemini.measureError ? `read failed:${gemini.measureError}, ` : ''}measured ${gemini.measuredAt ?? 'never'}`);
+    for (const group of gemini.groups) {
+      lines.push(`  ${group.name}  ${windowsText(group.windows) || 'unmeasured'}`);
     }
   }
   return lines.join('\n');

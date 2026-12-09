@@ -6,7 +6,7 @@ export type ProviderId = typeof PROVIDER_IDS[number];
 // A part of the dashboard the user can hide from the `v` menu. Only hidden
 // items are stored, so anything added later shows up by default.
 export type DisplayItem =
-  | 'section:claude' | 'section:codex' | 'section:grok'
+  | 'section:claude' | 'section:codex' | 'section:grok' | 'section:gemini'
   | 'gauge:7d' | 'gauge:fable' | 'gauge:resets' | 'gauge:codex-1' | 'gauge:codex-2' | 'gauge:grok'
   | 'col:plan' | 'col:state' | 'col:order' | 'col:renewal' | 'col:age'
   | 'activity';
@@ -65,7 +65,29 @@ export interface TeamAIConfig {
   display?: { hidden?: DisplayItem[] };
   // Follow another machine's logins instead of refreshing them here (sync.ts).
   sync?: SyncConfig;
+  // Gemini usage read-out through `agy usage --json` (gemini.ts). Display only.
+  gemini?: GeminiConfig;
   accounts: StoredAccount[];
+}
+
+// Gemini is not relayed: TeamAI only reads the quota of the one account the
+// Antigravity CLI is signed in to, by running the CLI (gemini.ts).
+export interface GeminiConfig {
+  enabled?: boolean; // default true; reads nothing when agy is not installed
+  command?: string; // default 'agy'
+  intervalMs?: number; // default 10 minutes
+}
+
+// A model group of `agy usage`: its models share a weekly and a 5-hour window.
+export interface GeminiGroup {
+  name: string;
+  windows: Record<string, QuotaWindow>; // keyed by agy's window name ('weekly', '5h')
+}
+
+export interface GeminiUsage {
+  groups: GeminiGroup[];
+  measuredAt: number | null;
+  error: string | null; // why the last read failed; the figures are the last known
 }
 
 export interface ProbeTemplate {
@@ -156,6 +178,7 @@ export interface PersistedState {
   // reject on version grounds, leaving every account unmeasured until real
   // traffic reseeds the template.
   probes?: Partial<Record<ProviderId, ProbeTemplate>>;
+  gemini?: GeminiUsage;
 }
 
 // 'unreachable' and 'refused' come from a token refresh. 'blocked' is not a token

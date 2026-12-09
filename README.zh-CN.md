@@ -158,13 +158,15 @@ Fable 档的 429（`7d_oi` 被拒，而共享的 `7d` 窗口仍为允许）只�
 
 底栏提供与 TeamClaude 相同的账号操作流程：启动 Claude/Codex/Grok、选择、切换、启用／禁用、排序、删除、添加／登录、重新测量（`R`）以及退出。`switch` 会把选中的账号固定到其所属服务商账号池的最前面；排序模式下可以指定名次，也可以把某个账号交回自动调度。刷新 Claude 资料时会显示套餐等级（`Ultra`（原 Max 20x）、`Max 5x`、`Pro`；TeamAI 不认识的等级按上报的名称显示，而不是 `OAuth`），并以红色标出 `past_due` 这类异常的订阅状态。订阅欠费的账号（`past_due`、`unpaid`）最后才用：它仍会提供服务，但只在没有正常账号能接下请求时使用，因为上游可能在会话中途将其切断。 Grok 的令牌只以数字表示套餐：`7` 显示为 `Super`，其他值显示为 `tier N`；该数字在令牌签发时固定，因此套餐变更要在下一次令牌刷新后才会显示。
 
-按 `v` 打开显示设置菜单：账号分区（Claude、Codex、Grok）、各个仪表（Claude 的 7d overall、7d Fable、重置券；Codex 的第一、第二限额；Grok 的每周限额）、plan／state／order／续费日／测量时间列以及 Activity 日志，都可以用空格或回车开关。选择保存在 `config.json` 的 `display.hidden` 中，重启后和 `teamai capture` 里同样生效；它只改变显示内容，不影响路由，光标也会跳过隐藏的分区。底栏把 `s`（置顶固定）简写为 `pin`，`d` 简写为 `del`；当提示宽度超过终端时，会先去掉最不常用的提示（首先是 `↑↓ move`），而退出键和启动键始终保留。
+按 `v` 打开显示设置菜单：账号分区（Claude、Codex、Grok）和 Gemini 用量分区、各个仪表（Claude 的 7d overall、7d Fable、重置券；Codex 的第一、第二限额；Grok 的每周限额）、plan／state／order／续费日／测量时间列以及 Activity 日志，都可以用空格或回车开关。选择保存在 `config.json` 的 `display.hidden` 中，重启后和 `teamai capture` 里同样生效；它只改变显示内容，不影响路由，光标也会跳过隐藏的分区。底栏把 `s`（置顶固定）简写为 `pin`，`d` 简写为 `del`；当提示宽度超过终端时，会先去掉最不常用的提示（首先是 `↑↓ move`），而退出键和启动键始终保留。
 
 `p` 会把仪表盘截取并保存，`teamai capture` 则可以在没有终端的情况下从脚本或代理完成同样的事。每次截取会在 `~/.config/teamai/captures/`（或 `--out DIR`）下留下一对文件：保留原有颜色的文本帧，以及用内置位图字体绘制的同一帧 PNG，除 Node 之外不需要任何东西。账号地址在绘制帧之前就已被遮盖，因此账号列、页脚和活动日志中都不会残留。默认是 `de•••••••••w@gm•••.com` 这样的部分遮盖；`--redact full` 会替换为 `account #N`；`--redact none` 则保留地址，用于只给自己看的截取。在仪表盘中，`p` 使用默认遮盖，`P`（shift）则以 `account #N` 截取；两者除了保存之外，还会在文件管理器中定位到该 PNG，并把图片复制到剪贴板——macOS 上开箱即用，Linux 上需要安装 `xdg-open` 以及 `wl-copy` 或 `xclip`；Windows 上只保存文件，这两步都不会执行。页脚会说明哪些操作实际完成了。本 README 顶部的图片就是这样得到的一次截取。
 
 `R` 会对整批账号重新测量配额。配额从来不是通过轮询某个单独的接口获取的——它是从上游返回的 rate-limit 响应头中学习来的，因此一个还没承载过任何流量的账号会一直显示 `-`，直到有什么东西去测量它。`R` 会把一个已知会被接受的请求形态并行重放到每个空闲账号上（包括已测量过的和已被限流的账号，后者的 429 响应同样带有权威的响应头），并如实报告 `measured/targets` 计数。这个请求形态只有在真正经代理成功返回 2xx 后才会被确定下来，所以在还没有一次成功请求之前，`R` 会告知尚不存在探测模板，而不是去猜测一个请求体。缺少按模型计的周窗口（Fable）的账号会额外收到一次补充探测，因为该窗口只会出现在 Fable 级别请求的响应里。`R` 还会重新读取每个账号的订阅状态，所以刚付完款的账号无需等待六小时一次的刷新，`past_due` 就会消失。测量期间，底栏会显示黄色旋转指示、已读取的账号数和已用时间；每一行的测量时间列在读到该账号之前显示旋转指示，读到后显示绿色 `✓ updated`。结束后，未能读取的账号会在几秒内显示红色 `✗` 及原因（`blocked`、`re-login`、`retrying`，或读取失败的状态码，如 `403`），底栏以绿、黄、红色汇总结果，并点名最多三个这样的账号。
 
 服务端自身也会每五分钟做一次预热（`warmupIntervalMs`，设为 0 可禁用）：它会清理上游已经重置的配额窗口，并只测量那些尚未测量的账号，因此在一个稳定的账号集群上每个周期几乎不产生任何开销，而窗口一旦轮转就会自动补满，无需任何人去按 `R`。如果某个账号的上游始终不上报配额，在三次徒劳的尝试之后它会被剔除；而每当该窗口重置或你按下 `R`，这份尝试预算就会重新发放。
+
+Gemini 只显示用量，不做中继。安装了 Antigravity CLI（`agy`）时，服务端每十分钟（`gemini.intervalMs`）以及按下 `R` 时运行一次 `agy usage --json`，并在仪表盘上画出只读的 **Gemini usage** 分区：每个模型组（Gemini 模型；Claude 和 GPT 模型）一行，显示其每周限额和 5 小时限额。这些数字属于 `agy` 当前登录的那一个账号。TeamAI 不持有任何 Google 凭据，不启动 Gemini 会话，也不切换账号（见“适用范围与合规”），读取本身不消耗配额。`teamai usage` 中以 `gemini` 键给出，在尚未读到 `agy` 之前为 `null`。服务端的 `PATH` 里没有 `agy` 时该分区不显示；可把 `gemini.command` 设为完整路径，或把 `gemini.enabled` 设为 `false` 以停止读取。
 
 空闲账号也会在这同一个五分钟周期里被保活：凡是令牌即将过期、或上一次尝试出错的账号，都会被逐个刷新。日常流量往往只集中在少数几个账号上，而预热又刻意从不刷新令牌，所以若没有这一步，一个无人使用的账号就可能让它的 refresh-token 链条失效，进而被上游吊销。这次扫描是刻意串行的——在长时间停机之后一次性刷新整批账号，会把令牌接口打成一波限流。
 
@@ -292,6 +294,9 @@ curl -s -m 1 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" "http://127.0.0.1:
 | `maxConcurrentPerAccount` | `16` | 每个账号允许的并发在途请求数。设为 `0` 表示无限制。 |
 | `fableReserveThreshold` | `0.8` | 当账号的 Fable 窗口用量达到或超过该值时，优先把非 Fable 请求分给它。设为 1 关闭模型感知路由。 |
 | `display.hidden` | — | 可选。在 `v` 菜单中关闭的仪表盘项目，例如 `["section:codex", "activity"]`。仅影响显示。 |
+| `gemini.enabled` | `true` | 是否用 `agy usage --json` 读取 Gemini 配额。未安装 `agy` 时不读取任何内容。 |
+| `gemini.command` | `agy` | 要运行的 Antigravity CLI；服务端的 `PATH` 中没有它时填写完整路径。 |
+| `gemini.intervalMs` | `600000` | 读取 Gemini 配额的间隔，最小 `60000`。 |
 | `proxy.legacyPorts` | — | 可选。按提供方继续应答的额外端口 — 例如 { "claude": [3400] }。 |
 | `sync.role` | — | 可选。设为 `"follower"` 时，本机跟随另一台机器的登录（见下文）。 |
 | `sync.peer` | — | leader 的 ssh 目标，可用 `~/.ssh/config` 别名。 |
@@ -321,7 +326,7 @@ follower 从不刷新 leader 也持有的账号。它每隔 `sync.intervalMs` �
 
 0.1 版本面向的是订阅制 OAuth 账号以及由包装器启动的 CLI 会话。它不对外提供 OpenAI 兼容的公开 API，不把 Claude 请求转换成 Codex 请求，不支持 Codex Desktop，也不会把不同人的凭据混在一个池里共用。遵守各服务商条款与政策的责任在你自己。生产环境／商业用途的 API 负载应当使用服务商官方的 API 计费方式。
 
-**有意不支持 Gemini / Antigravity。** 各家服务商的条款都把轮换多个订阅账号以绕过用量限制视为超出正常使用范围，但真正执行的是 Google：Antigravity 的 FAQ 明确写明个人方案不支持“自动轮换账号”，条款把通过第三方软件访问 Antigravity 列为停用理由，而把 Antigravity 或 Gemini CLI 登录凭据集中使用的开源工具在 2026 年全年都报告过账号被成批停用（再次违规即永久封禁）。此外，Antigravity CLI 没有任何文档化的端点改写方式，个人账号的登录凭据只保存在系统钥匙串中，要集中使用就只能由 TeamAI 自己持有 Google 令牌。Google 为第三方工具推荐的是 AI Studio 或 Vertex API 密钥，那是按量计费而不是订阅账号池，不在 TeamAI 的范围之内。
+**有意不支持 Gemini / Antigravity。** Google 的 Antigravity 条款（第 6 条，2026 年 12 月 1 日修订）和 FAQ 禁止的正是 TeamAI relay 所做的事：在第三方软件中直接使用 Antigravity 使用权或凭据（例如 OAuth 令牌），以及把 Antigravity 运行环境改作外部智能体循环或推理后端的单纯模型代理。在多个用户之间共享、合并使用或转售个人使用权同样被禁止。违规可能导致 Antigravity 访问被停用，可走申诉流程，条款称不影响整个 Google 账号。FAQ 允许的做法，即以无头模式（`agy -p`）运行未经修改的 Antigravity CLI，或从其他运行环境把它作为工具或子智能体调用，都无法在额度用完时把会话转到另一个账号。此外，Antigravity CLI 没有任何文档化的端点改写方式，个人账号的登录凭据保存在系统钥匙串中，要集中使用就只能由 TeamAI 自己持有 Google 令牌，而这正是条款首先禁止的。Google 为把第三方智能体接入 Gemini 推荐的是 Google AI Studio 或 Gemini Enterprise Agent Platform 的 Gemini API 密钥，那是按量计费而不是订阅账号池，不在 TeamAI 的范围之内。TeamAI 转而运行未经修改的 `agy usage --json`（即 FAQ 允许的、把 CLI 作为工具调用的方式），读取 `agy` 当前登录的那一个账号的配额，并显示在仪表盘和 `teamai usage` 中；它从不启动、中继或切换 Gemini 会话。
 
 ## 开发
 

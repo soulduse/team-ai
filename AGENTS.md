@@ -144,6 +144,7 @@ before speculating; a port conflict is the common cause.
 | `src/providers.ts` | Claude/Codex/Grok specifics: headers, quota parsing, refresh |
 | `src/frame.ts` | The dashboard as text: display order, gauges, the frame builder both the TUI and capture draw through |
 | `src/tui.ts` | Interactive loop and key handling |
+| `src/gemini.ts` | Gemini quota, read only: runs `agy usage --json`; no Google credentials, no relay |
 | `src/usage.ts` | `teamai usage` / `GET /usage`: the quota report as JSON or a table, masked like captures |
 | `src/capture.ts` | `teamai capture` / the `p` key: redact, build the frame, write `.txt` + `.png` |
 | `src/redact.ts` | Account-address masking (partial / full / none), applied to data before drawing |
@@ -171,8 +172,12 @@ npm run typecheck && npm test && npm run lint && npm run build
 - **Do not touch the user's `~/.codex` or `~/.grok`.** Relayed sessions use an
   isolated Codex home and Grok home; keep it that way.
 - **Do not add a Gemini / Antigravity provider.** Antigravity's terms forbid
-  proxying its subscription quota and it has no supported endpoint override;
-  see the README's "Scope and compliance".
+  using its OAuth tokens inside third-party software and acting as a model
+  proxy, and it has no supported endpoint override; see the README's "Scope and
+  compliance". The one allowed contact is `src/gemini.ts`: it runs the
+  unmodified `agy usage --json` to show the quota of the single account agy is
+  signed in to. Do not read Google credentials, relay, launch or switch Gemini
+  sessions from TeamAI.
 - **Do not edit `~/.zshrc` directly.** Use `scripts/install-shell.sh`, which
   backs up and rewrites its marked block.
 - **Keep the README and the code in agreement.** If you change quota ordering,
