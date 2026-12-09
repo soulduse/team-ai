@@ -7,7 +7,7 @@ export type ProviderId = typeof PROVIDER_IDS[number];
 // items are stored, so anything added later shows up by default.
 export type DisplayItem =
   | 'section:claude' | 'section:codex' | 'section:grok'
-  | 'gauge:5h' | 'gauge:7d' | 'gauge:fable' | 'gauge:resets' | 'gauge:codex-1' | 'gauge:codex-2' | 'gauge:grok'
+  | 'gauge:7d' | 'gauge:fable' | 'gauge:resets' | 'gauge:codex-1' | 'gauge:codex-2' | 'gauge:grok'
   | 'col:plan' | 'col:state' | 'col:order' | 'col:renewal' | 'col:age'
   | 'activity';
 

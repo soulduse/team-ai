@@ -11,7 +11,6 @@ export const DISPLAY_ITEMS: readonly { key: DisplayItem; label: string; group: s
   { key: 'section:claude', label: 'Claude accounts', group: 'Section' },
   { key: 'section:codex', label: 'Codex accounts', group: 'Section' },
   { key: 'section:grok', label: 'Grok accounts', group: 'Section' },
-  { key: 'gauge:5h', label: 'Claude 5h session', group: 'Gauge' },
   { key: 'gauge:7d', label: 'Claude 7d overall', group: 'Gauge' },
   { key: 'gauge:fable', label: 'Claude 7d Fable', group: 'Gauge' },
   { key: 'gauge:resets', label: 'Claude reset tickets', group: 'Gauge' },
@@ -299,10 +298,10 @@ export function buildFrame(config: TeamAIConfig, state: PersistedState, view: Fr
       return seen.size === 1 ? `${[...seen][0]} limit` : index === 0 ? 'usage limit' : 'second limit';
     };
     const codexSlotOn = (index: number): boolean => on(index === 0 ? 'gauge:codex-1' : 'gauge:codex-2');
-    // Claude folded the 5-hour session limit into the weekly one; keep the
-    // session column only while some account still reports a live 5h window.
-    const claudeSession = on('gauge:5h') && group.some((account) => activeWindow(state.accounts[account.credentialId]?.windows?.['5h']));
-    const claudeGauges = (claudeSession ? 1 : 0) + (on('gauge:7d') ? 1 : 0) + (on('gauge:fable') ? 1 : 0);
+    // Claude folded the 5-hour session limit into the weekly one, so there is no
+    // session column. Response headers can still carry a 5h window; routing and
+    // 429 handling keep reading it, the dashboard does not draw it.
+    const claudeGauges = (on('gauge:7d') ? 1 : 0) + (on('gauge:fable') ? 1 : 0);
     // The tickets column costs 8 cells: only when some account holds tickets and the row still
     // fits — head + one gauge per window + renewal and age (up to 19) + the column itself.
     const rowWithResets = headWidth + claudeGauges * (barWidth + 1) + (on('col:renewal') ? 7 : 0) + (on('col:age') ? 12 : 0) + 8;
@@ -310,7 +309,7 @@ export function buildFrame(config: TeamAIConfig, state: PersistedState, view: Fr
     // Grok has one weekly window; its title names the span the billing period reports.
     const grokSpan = group.map((account) => state.accounts[account.credentialId]?.windows?.weekly?.minutes).find(Boolean);
     const usageTitles = provider === 'claude'
-      ? `${claudeSession ? slot('5h session') : ''}${on('gauge:7d') ? slot('7d overall') : ''}${on('gauge:fable') ? slot('7d Fable') : ''}${showResets ? ` ${fit('resets', 7)}` : ''}`
+      ? `${on('gauge:7d') ? slot('7d overall') : ''}${on('gauge:fable') ? slot('7d Fable') : ''}${showResets ? ` ${fit('resets', 7)}` : ''}`
       : provider === 'grok' ? (on('gauge:grok') ? slot(`${windowLabel(grokSpan, 'weekly')} limit`) : '')
       : Array.from({ length: codexWindowCount }, (_, index) => index).filter(codexSlotOn).map((index) => slot(spanAt(index))).join('');
     lines.push(color(90, fit(`  ${fit('account', 24)}${headCells('plan', 'state', 'order')}${usageTitles}`, width)));
@@ -320,8 +319,8 @@ export function buildFrame(config: TeamAIConfig, state: PersistedState, view: Fr
       const head = `${cursor} ${fit(account.label, 24)}${headCells(plan, enabled, rank)}`;
       const measured = !on('col:age') ? '' : view.remeasure ? ` ${progress(view.remeasure, account.credentialId)}` : ` ${age(saved?.measuredAt, saved?.measureError)}`;
       if (provider === 'claude') {
-        const session = saved?.windows?.['5h']; const weekly = saved?.windows?.['7d']; const fable = saved?.windows?.['7d_oi'] || Object.entries(saved?.windows || {}).find(([name]) => name.startsWith('7d_'))?.[1]; const renew = renewal(profile); const renewColored = renew === 'D-DAY' || /^D-[0-3]$/.test(renew) ? color(31, renew) : /^D-[4-7]$/.test(renew) ? color(33, renew) : color(32, renew);
-        const gauges = [claudeSession ? bar(session?.usage, session?.resetsAt, barWidth) : '', on('gauge:7d') ? bar(weekly?.usage, weekly?.resetsAt, barWidth) : '', on('gauge:fable') ? bar(fable?.usage, fable?.resetsAt, barWidth) : ''].filter(Boolean).map((gauge) => ` ${gauge}`).join('');
+        const weekly = saved?.windows?.['7d']; const fable = saved?.windows?.['7d_oi'] || Object.entries(saved?.windows || {}).find(([name]) => name.startsWith('7d_'))?.[1]; const renew = renewal(profile); const renewColored = renew === 'D-DAY' || /^D-[0-3]$/.test(renew) ? color(31, renew) : /^D-[4-7]$/.test(renew) ? color(33, renew) : color(32, renew);
+        const gauges = [on('gauge:7d') ? bar(weekly?.usage, weekly?.resetsAt, barWidth) : '', on('gauge:fable') ? bar(fable?.usage, fable?.resetsAt, barWidth) : ''].filter(Boolean).map((gauge) => ` ${gauge}`).join('');
         lines.push(`${head}${gauges}${showResets ? ` ${color(resetTicketsStale(saved?.resetCredits) ? 90 : 36, fit(resetTickets(saved?.resetCredits), 7))}` : ''}${on('col:renewal') ? ` ~${renewColored}` : ''}${measured}`);
       } else if (provider === 'grok') {
         const weekly = saved?.windows?.weekly;

@@ -58,11 +58,11 @@ test('buildFrame draws both sections, the column titles and the footer within th
   assert.ok(lines.some((line) => line.includes('Claude accounts (1)')));
   assert.ok(lines.some((line) => line.includes('Codex accounts (1)')));
   assert.ok(lines.some((line) => line.includes('7d overall') && line.includes('7d Fable')));
-  // Claude folded the 5-hour limit into the weekly one: no live 5h window, no column.
-  assert.ok(!lines.some((line) => line.includes('5h session')));
+  // Claude folded the 5-hour limit into the weekly one: even a live 5h window from the headers draws no column.
   state.accounts['cred-c@example.com']!.windows!['5h'] = { usage: 0.2, resetsAt: Date.now() + 3_600_000 };
   const withSession = buildFrame(config, state, { width: 120, selectedId: null, mode: 'normal', message: '', sortByHeadroom: true }).map(plain);
-  assert.ok(withSession.some((line) => line.includes('5h session') && line.includes('7d overall')), 'a live 5h window brings the column back');
+  assert.ok(![...lines, ...withSession].some((line) => line.includes('5h session')), 'no 5h session column');
+  assert.ok(withSession.some((line) => line.includes('7d overall')));
   assert.ok(lines.some((line) => line.startsWith('> c@example.com')), 'cursor on the selected row');
   const footer = lines.at(-1)!;
   // With a message the key hints give way to it; without one they all fit.
@@ -111,14 +111,11 @@ test('resets column: only when an account holds tickets and the row fits; dimmed
   assert.ok(wide.map(plain).some((line) => line.includes('resets')));
   assert.ok(wide.some((line) => line.includes('\x1b[36mR1 F3')));
   assert.ok(!draw(100).map(plain).some((line) => line.includes('resets') || line.includes('R1 F3')));
-  // a live 5h session adds a gauge: the column shows only where the row still fits, and never clips it
-  state.accounts['cred-d@example.com']!.windows!['5h'] = { usage: 0.2, resetsAt: Date.now() + 3_600_000 };
-  for (const width of [110, 115, 118, 119, 120, 137]) {
-    const lines = draw(width).map(plain); const shown = lines.some((line) => line.includes('R1 F3'));
-    assert.equal(shown, width === 119 || width === 137, `width ${width}`);
-    if (shown) assert.ok(!lines.some((line) => line.includes('c@example.com') && line.endsWith('…')), `clipped at ${width}`);
+  // the column shows only where the row still fits, and never clips it
+  for (let width = 90; width <= 140; width++) {
+    const lines = draw(width).map(plain);
+    if (lines.some((line) => line.includes('R1 F3'))) assert.ok(!lines.some((line) => line.includes('c@example.com') && line.endsWith('…')), `clipped at ${width}`);
   }
-  delete state.accounts['cred-d@example.com']!.windows!['5h'];
   state.accounts['cred-c@example.com']!.resetCredits = { general: 1, fable: 3, nextExpiry: null, readAt: Date.now() - 2 * 86_400_000 };
   assert.ok(draw(120).some((line) => line.includes('\x1b[90mR1 F3')));
   assert.equal(resetTicketsNote({ general: 1, fable: 0, nextExpiry: Date.parse('2026-12-10T22:00:00Z'), readAt: Date.now() }), ' resets R1 (first expires 2026-12-10)');
@@ -167,9 +164,9 @@ test('display settings: activity can be hidden and the v menu lists every item',
   assert.match(draw('normal').at(-1)!, /v view/);
   toggleShown(config, 'activity');
   assert.ok(!draw('normal').some((line) => line.includes('Activity') || line.includes('POST /v1/messages')));
-  const menu = draw('view', DISPLAY_ITEMS.findIndex((item) => item.key === 'gauge:5h'));
+  const menu = draw('view', DISPLAY_ITEMS.findIndex((item) => item.key === 'gauge:7d'));
   assert.equal(menu.filter((line) => /\[[x ]\]/.test(line)).length, DISPLAY_ITEMS.length);
-  assert.ok(menu.some((line) => line.startsWith('> [x]') && line.includes('Claude 5h session')));
+  assert.ok(menu.some((line) => line.startsWith('> [x]') && line.includes('Claude 7d overall')));
   assert.ok(menu.some((line) => line.includes('[ ]') && line.includes('Activity log')));
   assert.match(menu.at(-1)!, /VIEW:/);
 });
