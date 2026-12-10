@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { login } from './auth.js';
 import { captureDashboard } from './capture.js';
 import { copyImageToClipboard, revealInFolder } from './desktop.js';
-import { buildFrame, color, DISPLAY_ITEMS, displayOrder, ESC, remeasured, SPINNER, toggleShown, visibleProviders, type FrameMode, type RemeasureView } from './frame.js';
+import { buildFrame, color, DISPLAY_ITEMS, displayOrder, ESC, geminiRemeasured, remeasured, SPINNER, toggleShown, visibleProviders, type FrameMode, type RemeasureView } from './frame.js';
 import type { RedactLevel } from './redact.js';
 import { runningPid } from './runtime.js';
 import { loadConfig, loadState, removeAccount, saveConfig, upsertAccount } from './storage.js';
@@ -13,6 +13,8 @@ import type { UsageAccountReport, UsageReport } from './usage.js';
 // How long the per-row ✓/✗ marks stay after `R` finishes, before the rows go
 // back to showing each reading's age.
 const REMEASURE_LINGER_MS = 4_000;
+// How long R keeps following agy after the accounts are done: its read times out at 30s.
+const GEMINI_WAIT_MS = 35_000;
 // Why an account was not read, in a word: its bench first, then the read's own failure.
 function failureOf(account: UsageAccountReport): string | null {
   if (account.errorKind === 'blocked') return 'blocked';
@@ -80,11 +82,15 @@ export async function runTui(): Promise<void> {
           const credentialId = credentialOf.get(account.id);
           if (credentialId) view.live[credentialId] = { measuredAt: account.measuredAt ? Date.parse(account.measuredAt) : null, failure: failureOf(account) };
         }
+        const gemini = report.gemini;
+        // An older server sends no checkedAt: nothing to follow, so no spinner to wait on.
+        if (gemini && gemini.checkedAt !== undefined) view.gemini = { checkedAt: gemini.checkedAt ? Date.parse(gemini.checkedAt) : null, measuredAt: gemini.measuredAt ? Date.parse(gemini.measuredAt) : null, failure: gemini.measureError };
       } catch { /* the next poll tries again; the final one decides */ }
     };
     const progress = (): void => {
       const seconds = ((Date.now() - view.startedAt) / 1000).toFixed(1);
-      message = color(33, `${SPINNER[view.tick % SPINNER.length]} Re-measuring quota… ${done()}/${config.accounts.length} read · ${seconds}s`);
+      const gemini = view.gemini && !geminiRemeasured(view) ? ' · Gemini…' : '';
+      message = color(33, `${SPINNER[view.tick % SPINNER.length]} Re-measuring quota… ${done()}/${config.accounts.length} read${gemini} · ${seconds}s`);
     };
     progress(); await render();
     const ticker = setInterval(() => { view.tick++; progress(); void render(); }, 120);
@@ -93,13 +99,19 @@ export async function runTui(): Promise<void> {
       const response = await fetch(`${base}/probe`, { headers, signal: AbortSignal.timeout(90_000) });
       if (!response.ok) throw new Error(`control ${response.status}`);
       const result = await response.json() as { targets: number; measured: number; profiles?: number; ready: boolean; added: number; removed: number };
-      clearInterval(poller); if (polling) await polling; await poll();
+      if (polling) await polling; await poll();
+      // agy is read alongside but answers on its own time: keep its rows
+      // spinning until it has, rather than leaving them on a stale age.
+      const geminiDeadline = Date.now() + GEMINI_WAIT_MS;
+      while (view.gemini && !geminiRemeasured(view) && Date.now() < geminiDeadline) { await new Promise((resolve) => setTimeout(resolve, 500)); await poll(); }
+      clearInterval(poller); if (polling) await polling;
       const fleet = [result.added ? `+${result.added}` : '', result.removed ? `-${result.removed}` : ''].filter(Boolean).join(' ');
       const live = Object.keys(view.live).length > 0;
       const read = live ? done() : result.measured; const total = live ? config.accounts.length : result.targets;
       const missed = config.accounts.filter((account) => live && !remeasured(view, account.credentialId));
       const why = missed.slice(0, 3).map((account) => `${shortLabel(account.label)} ${view.live[account.credentialId]?.failure ?? 'no reading'}`).join(', ');
-      const summary = `Re-measured ${read}/${total} account(s)${fleet ? ` (${fleet})` : ''}${result.profiles ? ' · plans refreshed' : ''}${missed.length ? ` · ✗ ${missed.length}: ${why}${missed.length > 3 ? ', …' : ''}` : ''}`;
+      const gemini = !view.gemini ? '' : !geminiRemeasured(view) ? ' · Gemini ✗ no reading' : view.gemini.failure ? ` · Gemini ✗ ${view.gemini.failure}` : ' · Gemini ✓';
+      const summary = `Re-measured ${read}/${total} account(s)${fleet ? ` (${fleet})` : ''}${result.profiles ? ' · plans refreshed' : ''}${missed.length ? ` · ✗ ${missed.length}: ${why}${missed.length > 3 ? ', …' : ''}` : ''}${gemini}`;
       message = !result.ready ? color(33, 'No probe template yet — run one request through the proxy first')
         : read === 0 ? color(31, `✗ ${summary}`) : missed.length ? color(33, `! ${summary}`) : color(32, `✓ ${summary}`);
     } catch (error) { message = color(31, `✗ Re-measure failed: ${(error as Error).message}`); }

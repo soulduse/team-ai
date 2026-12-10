@@ -49,6 +49,8 @@ export interface UsageProviderReport {
 export interface UsageGeminiReport {
   measuredAt: string | null;
   measureError: string | null;
+  // When the last read finished, success or not; absent from an older server.
+  checkedAt?: string | null;
   groups: Array<{ name: string; windows: Record<string, UsageWindowReport> }>;
 }
 
@@ -104,7 +106,7 @@ export function buildUsageReport(config: TeamAIConfig, state: PersistedState, op
   });
   for (const id of PROVIDER_IDS) providers[id].summary.nextResetAt = iso(nextReset[id]);
   const gemini = state.gemini ? {
-    measuredAt: iso(state.gemini.measuredAt), measureError: state.gemini.error,
+    measuredAt: iso(state.gemini.measuredAt), measureError: state.gemini.error, checkedAt: iso(state.gemini.checkedAt ?? null),
     groups: state.gemini.groups.map((group) => ({ name: group.name, windows: Object.fromEntries(Object.entries(group.windows).map(([name, window]) => [name, windowReport(currentWindow(window, now), now)])) })),
   } : null;
   return { source: options.source, generatedAt: new Date(now).toISOString(), providers, gemini };

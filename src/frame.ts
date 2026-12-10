@@ -94,6 +94,8 @@ export interface RemeasureView {
   finishedAt: number | null;
   tick: number;
   live: Record<string, { measuredAt: number | null; failure: string | null }>;
+  // agy's reading, polled the same way; absent until the first poll sees it.
+  gemini?: { checkedAt: number | null; measuredAt: number | null; failure: string | null };
 }
 export const SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
 // Whether this run has read the account yet.
@@ -107,6 +109,19 @@ function progress(view: RemeasureView, credentialId: string): string {
   if (remeasured(view, credentialId)) return color(32, '✓ updated');
   if (view.finishedAt === null) return color(36, `${SPINNER[view.tick % SPINNER.length]} reading`);
   return color(31, `✗ ${view.live[credentialId]?.failure ?? 'no reading'}`);
+}
+
+// Whether this run has read agy yet (succeeded or not).
+export function geminiRemeasured(view: RemeasureView): boolean {
+  const at = view.gemini?.checkedAt;
+  return at != null && at >= view.startedAt;
+}
+// The Gemini rows' age column while `R` runs, like an account row's.
+function geminiProgress(view: RemeasureView): string {
+  const live = view.gemini;
+  if (geminiRemeasured(view)) return live?.failure ? color(31, `✗ ${live.failure}`) : color(32, '✓ updated');
+  if (view.finishedAt === null) return color(36, `${SPINNER[view.tick % SPINNER.length]} reading`);
+  return color(31, `✗ ${live?.failure ?? 'no reading'}`);
 }
 
 // Why an account's error is set: 'unreachable' heals on its own (the relay
@@ -239,14 +254,14 @@ export function displayOrder(accounts: StoredAccount[], state: PersistedState, b
 // agy is signed in to, with its windows in agy's order (weekly, then 5h).
 // No cursor ever lands here — there is no account to enable, pin or delete.
 // Nothing at all while agy has never been read (not installed, or switched off).
-function geminiSection(gemini: GeminiUsage | undefined, width: number, barWidth: number, showAge: boolean): string[] {
+function geminiSection(gemini: GeminiUsage | undefined, width: number, barWidth: number, showAge: boolean, remeasure?: RemeasureView): string[] {
   if (!geminiHasNews(gemini)) return [];
   const title = ' Gemini usage (agy, read only) ';
   const lines = [color(36, `┌─${title}${'─'.repeat(Math.max(0, width - title.length - 3))}┐`)];
   const keys = [...new Set(gemini.groups.flatMap((group) => Object.keys(group.windows)))];
   const minutesOf = (key: string): number | null | undefined => gemini.groups.map((group) => group.windows[key]?.minutes).find(Boolean);
   lines.push(color(90, fit(`  ${fit('model group', 24)}${keys.map((key) => ` ${fit(`${windowLabel(minutesOf(key), key)} limit`, barWidth)}`).join('')}`, width)));
-  const measured = showAge ? ` ${age(gemini.measuredAt, gemini.error)}` : '';
+  const measured = !showAge ? '' : remeasure ? ` ${geminiProgress(remeasure)}` : ` ${age(gemini.measuredAt, gemini.error)}`;
   if (!gemini.groups.length) lines.push(`  ${fit(color(90, 'no quota data yet'), 24)}${measured}`);
   for (const group of gemini.groups) {
     const gauges = keys.map((key) => { const window = group.windows[key] && currentWindow(group.windows[key]); return ` ${window ? bar(window.usage, window.resetsAt, barWidth) : ' '.repeat(barWidth)}`; }).join('');
@@ -356,7 +371,7 @@ export function buildFrame(config: TeamAIConfig, state: PersistedState, view: Fr
     }
     lines.push(color(36, `└${'─'.repeat(Math.max(0, width - 2))}┘`));
   }
-  if (on('section:gemini')) lines.push(...geminiSection(state.gemini, width, barWidth, on('col:age')));
+  if (on('section:gemini')) lines.push(...geminiSection(state.gemini, width, barWidth, on('col:age'), view.remeasure));
   if (mode === 'view') {
     // The menu takes the activity pane's place while it is open.
     // On a short terminal the account rows give way first, keeping at least a

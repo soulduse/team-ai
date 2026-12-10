@@ -67,6 +67,12 @@ export function parseAgyUsage(raw: string): GeminiGroup[] {
   });
 }
 
+// What the server keeps of a reading: everything but the `missing` signal,
+// including checkedAt, which `R` follows to know this read has finished.
+export function geminiReadingState(reading: GeminiUsage & { missing?: boolean }): GeminiUsage {
+  return { groups: reading.groups, measuredAt: reading.measuredAt, error: reading.error, checkedAt: reading.checkedAt };
+}
+
 export type AgyRunner = (command: string, args: string[]) => Promise<string>;
 const runAgy: AgyRunner = (command, args) => new Promise((resolve, reject) => {
   // Run from the home directory so agy never treats the relay's cwd as a workspace.
@@ -98,12 +104,12 @@ async function runFirstFound(candidates: string[], run: AgyRunner): Promise<stri
 export async function readGeminiUsage(previous: GeminiUsage | null | undefined, config: GeminiConfig | undefined, run: AgyRunner = runAgy, now = Date.now()): Promise<GeminiUsage & { missing?: boolean }> {
   try {
     const groups = parseAgyUsage(await runFirstFound(agyCandidates(config), run));
-    return { groups, measuredAt: now, error: null };
+    return { groups, measuredAt: now, error: null, checkedAt: Math.max(now, Date.now()) };
   } catch (error) {
     const err = error as NodeJS.ErrnoException & { killed?: boolean };
     const missing = err.code === 'ENOENT';
     // A short reason only — never the command's output, which is not ours to echo.
     const reason = missing ? 'agy not found' : err.killed ? 'timeout' : typeof err.code === 'number' ? `exit ${err.code}` : err instanceof SyntaxError ? 'unreadable output' : err.message.startsWith('agy usage:') ? err.message.slice(11) : 'read failed';
-    return { groups: previous?.groups ?? [], measuredAt: previous?.measuredAt ?? null, error: reason, ...(missing ? { missing } : {}) };
+    return { groups: previous?.groups ?? [], measuredAt: previous?.measuredAt ?? null, error: reason, checkedAt: Math.max(now, Date.now()), ...(missing ? { missing } : {}) };
   }
 }

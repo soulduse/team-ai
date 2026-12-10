@@ -8,7 +8,7 @@ import { providers } from './providers.js';
 import { defaultConfig, loadConfig, loadCredentials, loadState, paths, providerPort, readCredentialsText, saveCredentialsIfUnchanged, saveState } from './storage.js';
 import { PROVIDER_IDS, type OAuthCredential, type PersistedState, type ProviderId, type RefreshSweep, type TeamAIConfig } from './types.js';
 import { buildUsageReport, requestUrl, serveUsage } from './usage.js';
-import { geminiEnabled, geminiIntervalMs, geminiNewlyFailed, readGeminiUsage } from './gemini.js';
+import { geminiEnabled, geminiIntervalMs, geminiNewlyFailed, geminiReadingState, readGeminiUsage } from './gemini.js';
 import { DEFAULT_FAILOVER_AFTER_MS, DEFAULT_SYNC_INTERVAL_MS, followedProviders, safeCause, sshPuller, sshPusher, type OAuthRecords } from './sync.js';
 
 // How long a stopping server waits for in-flight responses before cutting them.
@@ -207,12 +207,15 @@ export async function runServer(): Promise<void> {
   // again (agy installed since) restarts it.
   let geminiTimer: NodeJS.Timeout | null = null; let geminiRead: Promise<void> | null = null;
   const startGeminiTimer = (): void => { if (geminiTimer) return; geminiTimer = setInterval(() => void refreshGemini(), geminiIntervalMs(config.gemini)); geminiTimer.unref(); };
-  const refreshGemini = (): Promise<void> => {
+  // `fresh` (R) wants a read that starts now: one already running began before
+  // the press, so a new one follows it instead of the press joining it.
+  const refreshGemini = (fresh = false): Promise<void> => {
     if (!geminiEnabled(config.gemini)) return Promise.resolve();
+    if (fresh && geminiRead) return geminiRead.then(() => refreshGemini());
     geminiRead ??= (async () => {
       const reading = await readGeminiUsage(gemini, config.gemini);
       if (reading.missing) { if (geminiTimer) clearInterval(geminiTimer); geminiTimer = null; if (gemini) { gemini = undefined; persist(); } return; }
-      const usage = { groups: reading.groups, measuredAt: reading.measuredAt, error: reading.error };
+      const usage = geminiReadingState(reading);
       const failedNow = geminiNewlyFailed(usage, gemini);
       gemini = usage; startGeminiTimer();
       persist(failedNow ? `Gemini usage read failed: ${usage.error}` : undefined);
@@ -288,9 +291,11 @@ export async function runServer(): Promise<void> {
     // Subscription status is re-read alongside: it otherwise moves only every
     // six hours, so a bill paid a minute ago kept showing past_due after R.
     // This is also what fills a just-added account's plan.
+    // agy is read alongside, from the start, but not waited for: a slow one must
+    // not hold R's reply. The TUI follows it through GET /usage (checkedAt).
+    void refreshGemini(true);
     const [results, profiles] = await Promise.all([
-      // agy is read alongside but not waited for: a slow one must not hold R's reply.
-      Promise.all(pools.filter((p) => p.accounts.length).map((p) => p.probeAll())).finally(() => void refreshGemini()),
+      Promise.all(pools.filter((p) => p.accounts.length).map((p) => p.probeAll())),
       Promise.all(pools.map((p) => p.refreshProfiles().catch(() => 0))).then((counts) => counts.reduce((a, b) => a + b, 0)),
     ]);
     const total = results.reduce((acc, r) => ({ targets: acc.targets + r.targets, measured: acc.measured + r.measured }), { targets: 0, measured: 0 });

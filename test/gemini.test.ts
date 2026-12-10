@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildFrame } from '../src/frame.js';
-import { agyCandidates, currentWindow, geminiHasNews, geminiIntervalMs, geminiNewlyFailed, MIN_GEMINI_INTERVAL_MS, DEFAULT_GEMINI_INTERVAL_MS, parseAgyUsage, readGeminiUsage } from '../src/gemini.js';
+import { agyCandidates, currentWindow, geminiHasNews, geminiIntervalMs, geminiNewlyFailed, geminiReadingState, MIN_GEMINI_INTERVAL_MS, DEFAULT_GEMINI_INTERVAL_MS, parseAgyUsage, readGeminiUsage } from '../src/gemini.js';
 import { defaultConfig } from '../src/storage.js';
 import type { PersistedState } from '../src/types.js';
 import { buildUsageReport, formatUsageTable } from '../src/usage.js';
@@ -71,6 +71,28 @@ test('the dashboard draws a read-only Gemini section with one row per model grou
   const hidden = { ...config, display: { hidden: ['section:gemini' as const] } };
   assert.ok(!buildFrame(hidden, geminiState(), { width: 120, selectedId: null, mode: 'normal', message: '', sortByHeadroom: true }).some((line) => line.includes('Gemini usage')));
   assert.ok(!buildFrame(config, { version: 1, accounts: {} }, { width: 120, selectedId: null, mode: 'normal', message: '', sortByHeadroom: true }).some((line) => line.includes('Gemini usage')));
+});
+
+test('R shows agy being read on the Gemini rows: spinner, then updated or why not', () => {
+  const config = defaultConfig();
+  const draw = (remeasure: Parameters<typeof buildFrame>[2]['remeasure']): string => buildFrame(config, geminiState(), { width: 120, selectedId: null, mode: 'normal', message: '', sortByHeadroom: true, remeasure }).map((line) => line.replace(ANSI, '')).find((line) => line.includes('Gemini Models')) ?? '';
+  const startedAt = Date.now() - 1_000;
+  const before = { checkedAt: startedAt - 60_000, measuredAt: startedAt - 60_000, failure: null };
+  assert.match(draw({ startedAt, finishedAt: null, tick: 2, live: {}, gemini: before }), /⠹ reading/);
+  assert.match(draw({ startedAt, finishedAt: null, tick: 2, live: {}, gemini: { checkedAt: Date.now(), measuredAt: Date.now(), failure: null } }), /✓ updated/);
+  assert.match(draw({ startedAt, finishedAt: Date.now(), tick: 2, live: {}, gemini: { ...before, checkedAt: Date.now(), failure: 'timeout' } }), /✗ timeout/);
+  assert.match(draw({ startedAt, finishedAt: Date.now(), tick: 2, live: {}, gemini: before }), /✗ no reading/);
+});
+
+test('every agy read, failed or not, records when it finished', async () => {
+  const ok = await readGeminiUsage(null, undefined, async () => AGY_OUTPUT, NOW);
+  assert.ok((ok.checkedAt ?? 0) >= NOW);
+  const failed = await readGeminiUsage(ok, undefined, async () => { throw Object.assign(new Error('killed'), { killed: true }); }, NOW + 60_000);
+  assert.ok((failed.checkedAt ?? 0) >= NOW + 60_000); assert.equal(failed.measuredAt, NOW);
+  // What the server keeps carries checkedAt through to GET /usage, minus `missing`.
+  const kept = geminiReadingState({ ...failed, missing: true });
+  assert.equal(kept.checkedAt, failed.checkedAt); assert.ok(!('missing' in kept));
+  assert.equal(buildUsageReport(defaultConfig(), { version: 1, accounts: {}, gemini: kept }, { source: 'state', now: NOW + 60_000 }).gemini!.checkedAt, new Date(failed.checkedAt!).toISOString());
 });
 
 test('the usage report carries Gemini, and a lapsed window reads as full', () => {

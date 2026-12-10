@@ -88,6 +88,7 @@ export interface GeminiUsage {
   groups: GeminiGroup[];
   measuredAt: number | null;
   error: string | null; // why the last read failed; the figures are the last known
+  checkedAt?: number | null; // when the last read finished, success or not (absent in older state)
 }
 
 export interface ProbeTemplate {
