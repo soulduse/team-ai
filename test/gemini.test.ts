@@ -58,7 +58,8 @@ function geminiState(): PersistedState {
   return { version: 1, accounts: {}, gemini: { groups: parseAgyUsage(AGY_OUTPUT), measuredAt: NOW, error: null } };
 }
 
-test('the dashboard draws a read-only Gemini section with one row per model group', () => {
+test('the dashboard draws a read-only Gemini section with one row per model group', (t) => {
+  t.mock.method(Date, 'now', () => NOW);
   const config = defaultConfig();
   const lines = buildFrame(config, geminiState(), { width: 120, selectedId: null, mode: 'normal', message: '', sortByHeadroom: true }).map((line) => line.replace(ANSI, ''));
   const start = lines.findIndex((line) => line.includes('Gemini usage (agy, read only)'));

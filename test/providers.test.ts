@@ -248,7 +248,8 @@ test('claude readQuota ignores a window whose headers carry no figure', () => {
 // counts only: readAt is the read time, checked on its own
 const counts = (c: ResetCredits | null | undefined) => c && { general: c.general, fable: c.fable, nextExpiry: c.nextExpiry };
 
-test('Claude reset tickets: whole-week vs Fable-only by `clears`, paused and used-up grants skipped', () => {
+test('Claude reset tickets: whole-week vs Fable-only by `clears`, paused and used-up grants skipped', (t) => {
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 10, 20));
   const grant = (clears: string[], extra: Record<string, unknown> = {}) => ({ id: 'g', label: 'x', clears, resets_left: 1, usable_now: true, paused: false, ends_at: '2027-03-09T07:59:00+00:00', ...extra });
   const data = {
     limits: [{ kind: 'weekly_all', percent: 10, resets_at: '2026-11-21T05:00:00+00:00' }],
