@@ -7,7 +7,7 @@ import type { Provider, RuntimeAccount } from './types.js';
 // Upper bound on waiting for upstream response headers only. Never applies to the body.
 const HEADER_TIMEOUT_MS = 300_000;
 
-const MAX_BODY = 32 * 1024 * 1024;
+const MAX_BODY = 128 * 1024 * 1024;
 
 export function secureEqual(a: string, b: string): boolean {
   const aa = Buffer.from(a); const bb = Buffer.from(b); const size = Math.max(aa.length, bb.length, 1); const pa = Buffer.alloc(size); const pb = Buffer.alloc(size); aa.copy(pa); bb.copy(pb);
@@ -16,7 +16,7 @@ export function secureEqual(a: string, b: string): boolean {
 function authorized(req: IncomingMessage, token: string): boolean { const raw = req.headers.authorization?.replace(/^Bearer\s+/i, '') || String(req.headers['x-api-key'] || ''); return secureEqual(raw, token); }
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const parts: Buffer[] = []; let size = 0;
-  for await (const chunk of req) { const value = Buffer.from(chunk); size += value.length; if (size > MAX_BODY) throw Object.assign(new Error('Request too large'), { status: 413 }); parts.push(value); }
+  for await (const chunk of req) { const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); size += value.length; if (size > MAX_BODY) throw Object.assign(new Error('Request too large'), { status: 413 }); parts.push(value); }
   return Buffer.concat(parts);
 }
 // "network error" alone hid whether a token refresh or the upstream call
@@ -45,7 +45,7 @@ export function createProxy(pool: AccountPool, clientToken: string, onChange: (e
       const path = pool.provider.normalizePath(req.url || '/');
       if (!path) return json(res, 404, { error: 'Unsupported proxy path' });
       // Admission control: reject before buffering a body. localhost is trusted,
-      // so a flood of local clients could otherwise pin one 32 MB buffer each.
+      // so a flood of local clients could otherwise pin one 128 MiB buffer each.
       // The counter lives on the pool so the main port and its legacy aliases
       // share one budget. Drain the request first or the socket leaks.
       if (capacity && pool.inFlightProxied >= capacity()) {

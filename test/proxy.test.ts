@@ -474,3 +474,25 @@ test('a 403 naming the organization OAuth block benches that account at once and
     assert(events.some((e) => /a blocked: organization refuses OAuth/.test(e)));
   } finally { proxy.close(); upstream.close(); }
 });
+
+test('proxy admits 128 MiB and rejects one extra byte on streamed requests', async () => {
+  const pool = new AccountPool({ ...codexProvider, sessionKey: () => 'test' }, [], {}, { version: 1, accounts: {} });
+  const proxy = createProxy(pool, 'test', () => {});
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const address = proxy.address(); assert(address && typeof address !== 'string');
+  const chunk = Buffer.alloc(1024 * 1024);
+  const send = (extra: boolean) => new Promise<number | undefined>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: address.port, path: '/v1/responses', method: 'POST', headers: { authorization: 'Bearer test' } }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    for (let i = 0; i < 128; i++) req.write(chunk);
+    req.end(extra ? 'x' : '');
+  });
+  try {
+    assert.equal(await send(false), 429); // Reached the empty pool without contacting upstream.
+    assert.equal(await send(true), 413);
+    assert.equal(pool.inFlightProxied, 0);
+  } finally { proxy.close(); }
+});
