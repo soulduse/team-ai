@@ -667,7 +667,7 @@ export class AccountPool {
         try {
           await this.refresh(account);
           const started = Date.now();
-          const quota = await this.provider.fetchUsage!(account.credential, this.probeTemplate?.userAgent ?? null);
+          const quota = await this.readUsage(account);
           // A proxied response may have landed while this read was in flight;
           // its headers are newer than this snapshot, so they are kept.
           if (quota && (account.measuredAt ?? 0) < started) { this.applyQuota(account, quota); measured.add(account.id); }
@@ -686,6 +686,23 @@ export class AccountPool {
     this.usageRead = read;
     try { await read; } finally { this.usageRead = null; }
     return measured;
+  }
+
+  // A token that has not reached its expiry can still be refused: OpenAI revokes
+  // the old access token when a ChatGPT plan changes, and the read would keep
+  // failing 401 — with the pre-upgrade figures on show — until the token lapsed
+  // on its own. So a 401 renews once and reads again, as a proxied request does.
+  // A refused renewal is recorded like one, which surfaces "re-login needed".
+  private async readUsage(account: RuntimeAccount): Promise<QuotaSnapshot | null> {
+    const read = () => this.provider.fetchUsage!(account.credential, this.probeTemplate?.userAgent ?? null);
+    const sentToken = account.credential.accessToken;
+    try {
+      return await read();
+    } catch (error) {
+      if ((error as { status?: number }).status !== 401) throw error;
+      try { await this.refresh(account, true, sentToken); } catch (refreshError) { this.recordRefreshFailure(account, refreshError); throw error; }
+      return read();
+    }
   }
 
   // Accounts worth a background probe: idle, not errored, and still without a

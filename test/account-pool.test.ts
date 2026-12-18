@@ -744,3 +744,28 @@ test('a keep-alive refresh that fails on a blocked account leaves the block in p
   await pool.refreshLapsed(); assert.equal(a.errorKind, 'blocked');
   assert.equal(pool.acquire('s'), null);
 });
+
+test('a usage read refused 401 before the token expires renews once and reads again', async () => {
+  // OpenAI revokes the access token on a plan change while it is still unexpired.
+  let renewals = 0; const sent: string[] = [];
+  const revoked: Provider = { ...provider, refresh: async (c) => { renewals++; return { ...c, accessToken: 'renewed' }; },
+    fetchUsage: async (c) => { sent.push(c.accessToken); if (c.accessToken !== 'renewed') throw Object.assign(new Error('Codex usage failed (401)'), { status: 401 }); return { routingUsage: 0.1, routingResetsAt: null, windows: { secondary: { usage: 0.1, resetsAt: null } } }; } };
+  const pool = new AccountPool(revoked, [account('a')], { 'codex:a': { ...credential('a'), expiresAt: Date.now() + 3_600_000 } }, state);
+  const a = pool.accounts[0]!; a.usage = 1; a.measureError = '401';
+  const measured = await pool.refreshUsage(0);
+  assert(measured.has('a')); assert.equal(renewals, 1); assert.deepEqual(sent, ['token-a', 'renewed']);
+  assert.equal(a.usage, 0.1); assert.equal(a.measureError, null); assert.equal(a.error, null);
+});
+
+test('a 401 usage read whose renewal is refused asks for a re-login; other failures do not renew', async () => {
+  let renewals = 0;
+  const dead: Provider = { ...provider, refresh: async () => { renewals++; throw Object.assign(new Error('OAuth refresh failed (400)'), { status: 400 }); },
+    fetchUsage: async (c) => { throw Object.assign(new Error('usage failed'), { status: c.accountId === 'a' ? 401 : 500 }); } };
+  const live = { ...credential('a'), expiresAt: Date.now() + 3_600_000 };
+  const pool = new AccountPool(dead, [account('a'), account('b')], { 'codex:a': live, 'codex:b': { ...live, accountId: 'b' } }, state);
+  await pool.refreshUsage(0);
+  const [a, b] = pool.accounts as [RuntimeAccount, RuntimeAccount];
+  assert.equal(renewals, 1);
+  assert.equal(a.measureError, '401'); assert.equal(a.errorKind, 'refused'); assert.match(a.error ?? '', /token refresh failed/);
+  assert.equal(b.measureError, '500'); assert.equal(b.error, null);
+});

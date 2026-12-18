@@ -478,7 +478,7 @@ export const codexProvider: Provider = {
   },
   async fetchUsage(credential) {
     const response = await fetch('https://chatgpt.com/backend-api/wham/usage', { headers: { authorization: `Bearer ${credential.accessToken}`, 'chatgpt-account-id': credential.accountId }, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error(`Codex usage failed (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(`Codex usage failed (${response.status})`), { status: response.status });
     return codexUsageQuota(await response.json() as Parameters<typeof codexUsageQuota>[0]);
   },
 };
@@ -554,7 +554,7 @@ export const grokProvider: Provider = {
   },
   async fetchUsage(credential) {
     const response = await fetch(`${GROK_UPSTREAM}/v1/billing?format=credits`, { headers: { authorization: `Bearer ${credential.accessToken}`, 'x-xai-token-auth': 'xai-grok-cli' }, signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error(`Grok usage failed (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(`Grok usage failed (${response.status})`), { status: response.status });
     return grokUsageQuota(await response.json() as Parameters<typeof grokUsageQuota>[0]);
   },
   async fetchProfile(credential) {
